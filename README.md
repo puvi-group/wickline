@@ -101,12 +101,23 @@ would. Each step costs a small, fixed amount, however long the history.
 | `showCrosshair(time)` | Puts the crosshair on a time, to link two charts; `null` hides it |
 | `setAsking(on)` | While on, a drag across candles calls `onRange(from, to)` instead of panning |
 | `showRange(from, to)` | Shades a stretch of candles; `null` clears it |
+| `setTool(kind)` | The reader draws one drawing of that kind (`'hline'`, `'trend'`, `'ray'`, `'rect'`, `'fib'`, `'text'`), then `onToolDone` is called; `null` for none |
+| `setDrawings(drawings)` | The reader's drawings, such as those saved last time: `{ kind, points: [{ time, price }], text? }` (one point for a level and a note, two for the rest) |
+| `setMagnet(on)` | While on (the default), a point placed within 8 px of a candle's open, high, low or close snaps to it |
+| `deleteSelected()` | Removes the drawing the reader picked, as the Delete key does |
 | `reset()` | Fits every candle in view and puts the price scales back on autoscale |
 | `destroy()` | Removes the canvases and stops listening |
 
 Callbacks in the options: `onCrosshair(index)`, `onHover(hit)`, `onSelect(hit)` (a click or tap on
 anything with an `id`), `onRange(from, to)`, and `onLayout(panes)`: each pane's `{ id, top, height, width }`
 in CSS pixels whenever they change, to lay a legend or anything else over a pane.
+
+Drawings: `onDrawings(drawings)` gets the whole list after the reader adds, moves, reshapes or deletes one
+(save it, and give it back with `setDrawings` next time); `onToolDone()` when a tool has drawn its drawing or
+Escape cancelled it; and `onNeedText(done)` when a note is placed: ask the reader for its words and call
+`done(text)` (an empty text drops the note). A picked drawing shows handles that drag to reshape it, and
+dragging its line moves it. Each point is a time and a price, so drawings stay put through zoom, pan and a
+change of candle size. They are drawn in `theme.drawing`, or the text colour if it is not given.
 
 A pane is `{ id, series, weight?, range?, format?, levels?, band?, markers?, callouts?, zones?, links? }`:
 

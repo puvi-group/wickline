@@ -51,6 +51,16 @@ export class Bars {
     return lo + (t - ts[lo]) / (ts[hi] - ts[lo]);
   }
 
+  /** A candle index (fractional, or past either end) as a time in seconds: the inverse of indexOfTime. */
+  timeOfIndex(i: number, step: number): number {
+    const n = this.length, ts = this.time;
+    if (!n) return 0;
+    if (i <= 0) return ts[0] + i * step;
+    if (i >= n - 1) return ts[n - 1] + (i - (n - 1)) * step;
+    const k = Math.floor(i);
+    return ts[k] + (i - k) * (ts[k + 1] - ts[k]);
+  }
+
   /** The candle a moment falls in (it starts at or before `t`, and `t` is within `interval` seconds of its start), or -1 in a gap or past either end. */
   holding(t: number, interval: number): number {
     const n = this.length;

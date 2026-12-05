@@ -37,6 +37,12 @@ describe('Bars', () => {
     expect(b.indexOfTime(-300, 300)).toBe(-1);
   });
 
+  it('turns an index back into the same time, between candles and past either end', () => {
+    const b = new Bars();
+    b.set([bar(0), bar(300), bar(900)]);
+    for (const t of [-300, 0, 150, 300, 600, 900, 1500]) expect(b.timeOfIndex(b.indexOfTime(t, 300), 300)).toBe(t);
+  });
+
   it('gives the low and high of a stretch, clamped to the data', () => {
     const b = new Bars();
     b.set([bar(0, 100), bar(60, 110), bar(120, 90)]);

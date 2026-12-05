@@ -1,4 +1,5 @@
 import { type Bar, Bars } from './Bars.ts';
+import { type Drawing, type DrawingKind, type DrawPoint, FIB, fibPrices, handleAt, noteBox, onDrawing, POINTS, rayEnd, type XY } from './Drawings.ts';
 import { crisp, snap } from './Pixels.ts';
 import { padded, PriceScale } from './PriceScale.ts';
 import { minuteOfDay, tickStep, timeTicks } from './Ticks.ts';
@@ -19,6 +20,8 @@ export type Theme = {
   crosshair: string; crosshairLabel: string; crosshairText: string;
   /** The shade of a stretch of candles picked by dragging (`setAsking`); the crosshair's colour, faint, if not given. */
   selection?: string;
+  /** The reader's drawings; the text colour if not given. */
+  drawing?: string;
   /** For prices and times on the scales; a tabular-figure font keeps them from jumping. */
   font: string;
 };
@@ -89,10 +92,17 @@ export type ChartOptions = {
   onRange?: (from: number, to: number) => void;
   /** Where each pane is, told when that changes: for a legend or anything else laid over a pane. */
   onLayout?: (panes: PaneRect[]) => void;
+  /** The reader's drawings, after each one is added, moved, reshaped or deleted (`setTool`, `setDrawings`). */
+  onDrawings?: (drawings: Drawing[]) => void;
+  /** A drawing tool has placed its drawing (or was cancelled with Escape): the caller shows the pointer again. */
+  onToolDone?: () => void;
+  /** A note was placed: ask for its words and call `done` with them; empty words drop the note. */
+  onNeedText?: (done: (text: string) => void) => void;
 };
 
 const AXIS_W = 78, TIME_H = 22, STRIP_H = 14, DIVIDER_HIT = 5, MIN_PANE = 48, LONG_PRESS_MS = 420, LEVEL_HIT = 6, EDGE_TAG = 9;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const copy = (d: Drawing): Drawing => ({ ...d, points: d.points.map((q) => ({ ...q })) });
 
 type Laid = { id: string; pane: Pane; scale: PriceScale; fmt: (v: number) => string };
 type Spot = { kind: HoverKind; id: string; x: number; y: number; w: number; h: number };
@@ -103,7 +113,9 @@ type Drag =
   | { kind: 'pinch'; dist: number; spacing: number; mid: number }
   | { kind: 'yscale'; y: number; laid: Laid; from: { min: number; max: number } }
   | { kind: 'xscale'; x: number; spacing: number }
-  | { kind: 'divider'; a: Laid; b: Laid };
+  | { kind: 'divider'; a: Laid; b: Laid }
+  | { kind: 'draw'; x: number; y: number; moved: boolean }
+  | { kind: 'reshape'; k: number; handle: number; from: DrawPoint[]; start: { i: number; price: number }; moved: boolean };
 
 export class Chart {
   readonly bars = new Bars();
@@ -126,6 +138,15 @@ export class Chart {
   private readonly onSelect?: (hit: Hover | null) => void;
   private readonly onRange?: (from: number, to: number) => void;
   private readonly onLayout?: (panes: PaneRect[]) => void;
+  private readonly onDrawings?: (drawings: Drawing[]) => void;
+  private readonly onToolDone?: () => void;
+  private readonly onNeedText?: (done: (text: string) => void) => void;
+  /** The reader's drawings on the first pane, the one being placed, and the one picked (its index). */
+  private drawings: Drawing[] = [];
+  private draft: Drawing | null = null;
+  private picked: number | null = null;
+  private tool: DrawingKind | null = null;
+  private magnet = true;
   private laidKey = '';
   private asking = false;
   private range: { from: number; to: number } | null = null;
@@ -159,6 +180,9 @@ export class Chart {
     this.onSelect = options.onSelect;
     this.onRange = options.onRange;
     this.onLayout = options.onLayout;
+    this.onDrawings = options.onDrawings;
+    this.onToolDone = options.onToolDone;
+    this.onNeedText = options.onNeedText;
     const timeZone = options.timeZone ?? 'UTC';
     this.fmtTime = new Intl.DateTimeFormat(this.locale, { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     this.fmtFull = new Intl.DateTimeFormat(this.locale, { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -228,6 +252,19 @@ export class Chart {
   setAsking(on: boolean): void { this.asking = on; this.overlay.style.cursor = on ? 'col-resize' : ''; }
   /** Shade the candles from `from` to `to` (seconds, both included), as a picked stretch; null clears it. */
   showRange(from: number | null, to = from): void { this.range = from === null || to === null ? null : { from: Math.min(from, to), to: Math.max(from, to) }; this.paint(false); }
+
+  /** The drawing tool in use, or null for the pointer. A drawing goes on the first pane. */
+  setTool(tool: DrawingKind | null): void { this.tool = tool; this.draft = null; this.overlay.style.cursor = tool ? 'crosshair' : ''; this.paint(true); }
+  /** The reader's drawings, replacing any there. */
+  setDrawings(drawings: readonly Drawing[]): void { this.drawings = drawings.map(copy); this.picked = null; this.draft = null; this.paint(true); }
+  /** While on, a point placed within 8 pixels of a candle's open, high, low or close snaps to it. */
+  setMagnet(on: boolean): void { this.magnet = on; }
+  /** Removes the picked drawing, if one is picked. */
+  deleteSelected(): void {
+    if (this.picked === null) return;
+    this.drawings.splice(this.picked, 1); this.picked = null;
+    this.tellDrawings(); this.paint(true);
+  }
 
   /** Back to the whole day on autoscale. */
   reset(): void {
@@ -333,6 +370,7 @@ export class Chart {
       }
       this.paintLastLine(c, L);
       this.paintLevels(c, L);
+      if (L === this.laid[0]) this.paintDrawings(c, L);
       this.paintMarkers(c, L, i0, i1);
       for (const k of L.pane.links ?? []) this.paintLink(c, s, k);
       this.paintCallouts(c, L);
@@ -467,6 +505,83 @@ export class Chart {
     }
   }
 
+  // ---- the reader's drawings
+
+  private xy(L: Laid, q: DrawPoint): XY { return { x: this.time.x(this.bars.indexOfTime(q.time, this.interval)), y: L.scale.y(q.price) }; }
+
+  private paintDrawings(c: CanvasRenderingContext2D, L: Laid) {
+    const T = this.theme, W = this.time.width, col = T.drawing ?? T.text;
+    const list = this.draft ? [...this.drawings, this.draft] : this.drawings;
+    list.forEach((d, k) => {
+      const P = d.points.map((q) => this.xy(L, q)), sel = k === this.picked || d === this.draft;
+      c.strokeStyle = col; c.fillStyle = col; c.lineWidth = sel ? 2 : 1.5; c.setLineDash([]);
+      if (d.kind === 'hline') { const y = this.line(P[0].y); c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+      else if (d.kind === 'trend') { c.beginPath(); c.moveTo(P[0].x, P[0].y); c.lineTo(P[1].x, P[1].y); c.stroke(); }
+      else if (d.kind === 'ray') { const e = rayEnd(P[0], P[1], W); c.beginPath(); c.moveTo(P[0].x, P[0].y); c.lineTo(e.x, e.y); c.stroke(); }
+      else if (d.kind === 'rect') {
+        c.globalAlpha = 0.1; c.fillRect(P[0].x, P[0].y, P[1].x - P[0].x, P[1].y - P[0].y); c.globalAlpha = 1;
+        c.strokeRect(P[0].x, P[0].y, P[1].x - P[0].x, P[1].y - P[0].y);
+      } else if (d.kind === 'fib') {
+        const x0 = Math.min(P[0].x, P[1].x);
+        c.font = `11px ${T.font}`; c.textAlign = 'left';
+        fibPrices(d).forEach((price, f) => {
+          const y = this.line(L.scale.y(price));
+          c.globalAlpha = f === 0 || f === FIB.length - 1 ? 1 : 0.7;
+          c.beginPath(); c.moveTo(x0, y); c.lineTo(W, y); c.stroke();
+          c.fillText(`${FIB[f]} · ${L.fmt(price)}`, x0 + 4, y - 7);
+          c.globalAlpha = 1;
+        });
+      } else if (d.kind === 'text') {
+        c.font = `600 12px ${T.font}`; c.textAlign = 'left';
+        const b = noteBox(P[0], c.measureText(d.text ?? '').width, W);
+        c.fillText(d.text ?? '', b.x, P[0].y);
+        c.beginPath(); c.arc(P[0].x, P[0].y, 2, 0, Math.PI * 2); c.fill();
+      }
+      if (sel && d !== this.draft) for (const q of P) { c.beginPath(); c.arc(q.x, q.y, 4.5, 0, Math.PI * 2); c.fillStyle = T.background; c.fill(); c.stroke(); }
+    });
+    c.font = `11px ${T.font}`; c.textAlign = 'left';
+  }
+
+  /** The drawing under a point (newest first) and the handle under it, if that drawing is picked. */
+  private drawingAt(p: XY): { k: number; handle: number } | null {
+    const L = this.laid[0];
+    if (!L || p.y < L.scale.top || p.y > L.scale.top + L.scale.height || p.x > this.time.width) return null;
+    const c = this.ctx(this.overlay);
+    c.font = `600 12px ${this.theme.font}`;
+    for (let k = this.drawings.length - 1; k >= 0; k--) {
+      const d = this.drawings[k], P = d.points.map((q) => this.xy(L, q));
+      if (k === this.picked) { const h = handleAt(P, p); if (h >= 0) return { k, handle: h }; }
+      const fibYs = d.kind === 'fib' ? fibPrices(d).map((v) => L.scale.y(v)) : [];
+      if (onDrawing(d, P, p, this.time.width, 5, fibYs, d.kind === 'text' ? c.measureText(d.text ?? '').width : 0)) return { k, handle: -1 };
+    }
+    return null;
+  }
+
+  /** A pointer position as a drawing's point; with the magnet on, a price near the candle's open, high, low or close snaps to it. */
+  private anchorAt(p: XY): { i: number; price: number } {
+    const L = this.laid[0];
+    let i = this.time.index(p.x), price = L.scale.value(p.y);
+    const k = Math.round(i);
+    if (this.magnet && k >= 0 && k < this.bars.length) {
+      const near = [this.bars.open[k], this.bars.high[k], this.bars.low[k], this.bars.close[k]].map((v) => ({ v, d: Math.abs(L.scale.y(v) - p.y) })).sort((a, b) => a.d - b.d)[0];
+      if (near.d <= 8) { price = near.v; i = k; }
+    }
+    return { i, price };
+  }
+  private point(a: { i: number; price: number }): DrawPoint { return { time: this.bars.timeOfIndex(a.i, this.interval), price: a.price }; }
+
+  private commitDraft() {
+    const d = this.draft;
+    this.draft = null;
+    if (d) {
+      const [a, b] = d.points, apart = Math.abs(this.bars.indexOfTime(a.time, this.interval) - this.bars.indexOfTime(b.time, this.interval)) > 0.2 || a.price !== b.price;
+      if (apart) { this.drawings.push(d); this.picked = this.drawings.length - 1; this.tellDrawings(); }
+    }
+    this.onToolDone?.(); this.paint(true);
+  }
+
+  private tellDrawings() { this.onDrawings?.(this.drawings.map(copy)); }
+
   private paintBand(c: CanvasRenderingContext2D, s: PriceScale, b: Band) {
     const bottom = s.top + s.height;
     const top = b.high === null ? s.top : clamp(s.y(b.high), s.top, bottom), low = b.low === null ? bottom : clamp(s.y(b.low), s.top, bottom);
@@ -564,6 +679,10 @@ export class Chart {
       if (out && l.keep !== false) continue;
       const at = clamp(y, s.top + EDGE_TAG, s.top + s.height - EDGE_TAG);
       tags.push({ y: at, text: out ? `${y < s.top ? '▲' : '▼'} ${L.fmt(l.price)}` : L.fmt(l.price), color: l.color, textColor: l.textColor ?? T.background, edge: out ? l.id : undefined });
+    }
+    if (L === this.laid[0]) for (const d of this.drawings) if (d.kind === 'hline') {
+      const y = s.y(d.points[0].price);
+      if (y >= s.top && y <= s.top + s.height) tags.push({ y, text: L.fmt(d.points[0].price), color: T.drawing ?? T.text, textColor: T.background });
     }
     for (const v of this.lastValues(L)) if (v.series.lastTag) tags.push({ y: clamp(s.y(v.price), s.top + EDGE_TAG, s.top + s.height - EDGE_TAG), text: L.fmt(v.price), color: v.color, textColor: T.background });
     c.save(); c.beginPath(); c.rect(W, s.top, AXIS_W, s.height); c.clip();
@@ -690,6 +809,30 @@ export class Chart {
     if (k > 0) { this.drag = { kind: 'divider', a: this.laid[k - 1], b: this.laid[k] }; return; }
     if (p.x >= this.time.width && p.y < this.plotH) { const L = this.paneAt(p.y)!; this.drag = { kind: 'yscale', y: p.y, laid: L, from: { min: L.scale.min, max: L.scale.max } }; return; }
     if (p.y >= this.plotH) { this.drag = { kind: 'xscale', x: p.x, spacing: this.time.spacing }; return; }
+    const first = this.laid[0];
+    if (this.tool && first && this.bars.length && p.y >= first.scale.top && p.y < first.scale.top + first.scale.height) {
+      const at = this.point(this.anchorAt(p));
+      // On touch the second point can be a second tap: the draft waits for it.
+      if (this.draft) { this.draft.points[1] = at; this.commitDraft(); return; }
+      if (POINTS[this.tool] === 1) {
+        const d: Drawing = { kind: this.tool, points: [at] };
+        if (d.kind === 'text') this.onNeedText?.((text) => { if (text.trim()) { d.text = text.trim(); this.drawings.push(d); this.tellDrawings(); this.paint(true); } });
+        else { this.drawings.push(d); this.tellDrawings(); }
+        this.onToolDone?.(); this.paint(true);
+        return;
+      }
+      this.draft = { kind: this.tool, points: [at, { ...at }] };
+      this.drag = { kind: 'draw', x: p.x, y: p.y, moved: false }; this.paint(true);
+      return;
+    }
+    const hit = this.asking ? null : this.drawingAt(p);
+    if (hit && !this.spots.some((sp) => p.x >= sp.x && p.x <= sp.x + sp.w && p.y >= sp.y && p.y <= sp.y + sp.h)) {
+      this.picked = hit.k;
+      const a = this.anchorAt(p);
+      this.drag = { kind: 'reshape', k: hit.k, handle: hit.handle, from: this.drawings[hit.k].points.map((q) => ({ ...q })), start: a, moved: false };
+      this.paint(true);
+      return;
+    }
     if (this.asking && this.bars.length) {
       const i = clamp(Math.round(this.time.index(p.x)), 0, this.bars.length - 1);
       this.drag = { kind: 'range', i0: i, i1: i }; this.range = null; this.pointer = p; this.paint(false);
@@ -707,7 +850,7 @@ export class Chart {
     const d = this.drag;
     if (!d) {
       this.pointer = p; this.keyIndex = null;
-      this.overlay.style.cursor = this.dividerAt(p.y) > 0 ? 'row-resize' : p.x >= this.time.width && p.y < this.plotH ? 'ns-resize' : p.y >= this.plotH ? 'ew-resize' : this.asking ? 'col-resize' : 'crosshair';
+      this.overlay.style.cursor = this.dividerAt(p.y) > 0 ? 'row-resize' : p.x >= this.time.width && p.y < this.plotH ? 'ns-resize' : p.y >= this.plotH ? 'ew-resize' : this.asking ? 'col-resize' : this.tool ? 'crosshair' : this.drawingAt(p) ? 'move' : 'crosshair';
       this.paint(false);
       return;
     }
@@ -726,6 +869,19 @@ export class Chart {
         this.paint(true); return;
       }
       case 'cross': this.pointer = p; this.paint(false); return;
+      case 'draw': {
+        if (!d.moved && Math.abs(p.x - d.x) + Math.abs(p.y - d.y) > 4) d.moved = true;
+        if (this.draft) this.draft.points[1] = this.point(this.anchorAt(p));
+        this.paint(true); return;
+      }
+      case 'reshape': {
+        const a = this.anchorAt(p), dr = this.drawings[d.k];
+        if (!d.moved && (Math.abs(a.i - d.start.i) > 0.05 || a.price !== d.start.price)) d.moved = true;
+        if (!d.moved || !dr) return;
+        if (d.handle >= 0) dr.points[d.handle] = this.point(a);
+        else dr.points = d.from.map((q) => this.point({ i: this.bars.indexOfTime(q.time, this.interval) + (a.i - d.start.i), price: q.price + (a.price - d.start.price) }));
+        this.paint(true); return;
+      }
       case 'range': d.i1 = clamp(Math.round(this.time.index(p.x)), 0, this.bars.length - 1); this.pointer = p; this.paint(false); return;
       case 'xscale': {
         const want = clamp(d.spacing * Math.exp((p.x - d.x) * 0.006), TimeScale.MIN_SPACING, TimeScale.MAX_SPACING);
@@ -749,6 +905,8 @@ export class Chart {
     clearTimeout(this.press);
     if (this.pointers.size) return;
     this.drag = null;
+    if (d?.kind === 'draw') { if (d.moved) this.commitDraft(); return; }
+    if (d?.kind === 'reshape') { if (d.moved) this.tellDrawings(); return; }
     if (d?.kind === 'cross') { this.pointer = null; this.paint(false); }
     else if (d?.kind === 'range') {
       const [a, b] = [Math.min(d.i0, d.i1), Math.max(d.i0, d.i1)];
@@ -759,6 +917,7 @@ export class Chart {
     }
     else if (d?.kind === 'pan' && !d.moved) {
       const p = this.pos(e);
+      if (this.picked !== null) { this.picked = null; this.paint(true); }
       this.onSelect?.(this.hoverAt(p));
       // A tap on touch also shows the crosshair where it landed.
       if (d.touch) { this.pointer = p; this.paint(false); }
@@ -781,10 +940,14 @@ export class Chart {
 
   private key(e: KeyboardEvent) {
     const n = this.bars.length;
-    if (!n) return;
+    if (!n && e.key !== 'Escape') return;
     if (e.key === '+' || e.key === '=') { this.time.zoomAt(this.time.width * 0.8, 1.2); this.paint(true); return; }
     if (e.key === '-') { this.time.zoomAt(this.time.width * 0.8, 1 / 1.2); this.paint(true); return; }
-    if (e.key === 'Escape') { this.keyIndex = null; this.paint(false); return; }
+    if (e.key === 'Escape') {
+      if (this.tool || this.draft) { this.draft = null; this.onToolDone?.(); }
+      this.picked = null; this.keyIndex = null; this.paint(true); return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && this.picked !== null) { e.preventDefault(); this.deleteSelected(); return; }
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     const dir = e.key === 'ArrowLeft' ? -1 : 1;
