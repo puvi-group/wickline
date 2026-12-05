@@ -1,0 +1,49 @@
+{
+  "name": "wickline",
+  "version": "0.1.0",
+  "description": "A candle chart for the browser on Canvas 2D: panes, levels, markers and callouts, crisp at any pixel ratio. No dependencies.",
+  "keywords": [
+    "chart",
+    "candlestick",
+    "ohlc",
+    "canvas",
+    "financial-chart",
+    "trading"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/puvi-group/wickline#readme",
+  "bugs": "https://github.com/puvi-group/wickline/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/puvi-group/wickline.git",
+    "directory": "packages/wickline"
+  },
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/puvi-group"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "prepack": "cp ../../README.md README.md"
+  },
+  "devDependencies": {
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

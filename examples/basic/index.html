@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wickline: a basic chart</title>
+  <style>
+    body { margin: 0; font: 14px system-ui, sans-serif; background: #fff; }
+    #chart { height: 100vh; }
+  </style>
+  <!-- In your own project `npm install wickline wickline-indicators` and let your bundler find them; here they come from this repository's build (npm run build). -->
+  <script type="importmap">
+    { "imports": { "wickline": "../../packages/wickline/dist/index.js", "wickline-indicators": "../../packages/wickline-indicators/dist/index.js" } }
+  </script>
+</head>
+<body>
+  <div id="chart"></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
