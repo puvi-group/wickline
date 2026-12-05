@@ -5,7 +5,7 @@ A candle chart for the browser, written from scratch on Canvas 2D, and the indic
 - **`wickline`**: candles, lines, shaded bands and histograms in stacked panes, price levels, shaded bands, markers, callouts,
   zones, links and an event strip; pan, zoom, pinch, scale drags and a crosshair (mouse, touch and
   arrow keys); crisp at any pixel ratio. No dependencies.
-- **`wickline-indicators`**: SMA, EMA, Bollinger Bands, MACD, ATR, RSI, Supertrend, the previous
+- **`wickline-indicators`**: SMA, EMA, Bollinger Bands, MACD, ATR, RSI, Supertrend, VWAP, the previous
   session's levels and the opening range. Each is a pure function over a whole history and a streaming
   calculator for live candles. No dependencies, no DOM, so it runs in a browser, Node or a worker.
 
@@ -147,6 +147,7 @@ and a stream with `push` and `update`.
 | Average true range | `atr`, `atrStream` | Wilder's smoothing of the true range | StockCharts ChartSchool's worked example |
 | Relative strength index | `rsi`, `rsiStream` | Wilder's (1978), with his smoothing | TA-Lib's published values on IBM's 1999 closes |
 | Supertrend | `supertrend`, `supertrendStream` | ATR bands round the candle's midpoint that only tighten, flipping on a close through them (10, 3) | Hand-built cases (no published worked example exists) |
+| VWAP | `vwap`, `vwapStream` | Σ(typical price × volume) / Σ volume since the session opened, the typical price (high + low + close) / 3, with the volume-weighted standard deviation for bands; takes `Ohlcv` candles, a missing volume adding nothing | A worked example computed by hand in the test (TA-Lib has no VWAP) |
 | Previous session | `previousDay`, `previousDayStream` | The last session's high, low and close | Hand-built cases |
 | Opening range | `openingRanges`, `openingRangeStream` | The high and low of the session's first minutes (15) | Hand-built cases |
 

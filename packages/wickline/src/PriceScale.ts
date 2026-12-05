@@ -6,6 +6,12 @@ export function niceStep(range: number, count: number): number {
   return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
 }
 
+/** `r` with its top raised so its old top sits `room` pixels below the new one on a scale `height` pixels tall. */
+export function withHeadroom(r: Range, room: number, height: number): Range {
+  const px = Math.min(room, height / 2);
+  return px > 0 ? { min: r.min, max: r.max + ((r.max - r.min) * px) / (height - px) } : r;
+}
+
 /**
  * The range to show for values from `min` to `max`, with `pad` of the range added above and below so
  * nothing touches the edge. A flat or empty range still gets room.

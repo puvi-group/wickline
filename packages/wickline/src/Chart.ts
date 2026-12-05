@@ -1,7 +1,7 @@
 import { type Bar, Bars } from './Bars.ts';
 import { type Drawing, type DrawingKind, type DrawPoint, FIB, fibPrices, handleAt, noteBox, onDrawing, POINTS, rayEnd, type XY } from './Drawings.ts';
 import { crisp, snap } from './Pixels.ts';
-import { padded, PriceScale } from './PriceScale.ts';
+import { padded, PriceScale, withHeadroom } from './PriceScale.ts';
 import { minuteOfDay, tickStep, timeTicks } from './Ticks.ts';
 import { TimeScale } from './TimeScale.ts';
 
@@ -63,6 +63,8 @@ export type StripEvent = { id: string; time: number; color: string; selected?: b
 /** A pane: series sharing one price scale. `range` is always kept in view (0 to 100 for RSI); `format` writes its prices. */
 export type Pane = {
   id: string; weight?: number; series: Series[]; range?: [number, number]; format?: (v: number) => string;
+  /** Pixels kept clear above the data, for a legend laid over the pane's top; a pane with a fixed `range` ignores it. */
+  headroom?: number;
   levels?: Level[]; band?: Band | null; markers?: Marker[];
   callouts?: Callout[]; zones?: Zone[]; links?: Link[];
 };
@@ -320,7 +322,8 @@ export class Chart {
       }
       if (pane.range) { min = Math.min(min, pane.range[0]); max = Math.max(max, pane.range[1]); }
       for (const l of pane.levels ?? []) if (l.keep !== false) { min = Math.min(min, l.price); max = Math.max(max, l.price); }
-      scale.setRange(padded(min, max, pane.range ? 0.04 : 0.08));
+      const r = padded(min, max, pane.range ? 0.04 : 0.08);
+      scale.setRange(pane.range ? r : withHeadroom(r, pane.headroom ?? 0, h));
       const fmt = pane.format ?? ((v: number) => v.toLocaleString(this.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
       return { id: pane.id, pane, scale, fmt };
     });

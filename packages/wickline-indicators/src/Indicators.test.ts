@@ -5,7 +5,7 @@ import macdCsv from './fixtures/cs-macd.csv?raw';
 import ibmCsv from './fixtures/ibm_1999.csv?raw';
 import {
   atr, atrStream, bollinger, bollingerStream, ema, emaStream, macd, macdStream, openingRanges, openingRangeStream, previousDay, previousDayStream,
-  rsi, rsiStream, sma, smaStream, supertrend, supertrendStream, type Ohlc, type Stream,
+  rsi, rsiStream, sma, smaStream, supertrend, supertrendStream, type Ohlc, type Ohlcv, type Stream, vwap, vwapStream,
 } from './index.ts';
 
 const rows = (t: string) => t.trim().split('\n').filter((l) => !l.startsWith('#')).slice(1).map((l) => l.split(','));
@@ -127,5 +127,39 @@ describe('session levels', () => {
     const p = previousDay(twoDays), o = openingRanges(twoDays, 15);
     live(previousDayStream(), twoDays, wobbleB).forEach((v, i) => { same(v.high, p.high[i]); same(v.low, p.low[i]); same(v.close, p.close[i]); });
     live(openingRangeStream(15), twoDays, wobbleB).forEach((v, i) => { same(v.high, o.high[i]); same(v.low, o.low[i]); });
+  });
+});
+
+describe('VWAP', () => {
+  // TA-Lib has no VWAP, so a worked example by hand. Typical prices (H + L + C) / 3: 101, 103, 102.
+  // VWAP: 101 after the first; (101×100 + 103×300) / 400 = 102.5; (10100 + 30900 + 102×100) / 500 = 102.4.
+  // Σv·tp² / Σv − VWAP² for the second: (100×10201 + 300×10609) / 400 − 102.5² = 10507 − 10506.25 = 0.75.
+  const t0 = Date.parse('2026-12-07T09:15:00+05:30') / 1000;
+  const bars: Ohlcv[] = [
+    { t: t0, open: 100, high: 102, low: 100, close: 101, volume: 100 },
+    { t: t0 + 60, open: 101, high: 104, low: 102, close: 103, volume: 300 },
+    { t: t0 + 120, open: 103, high: 103, low: 101, close: 102, volume: 100 },
+  ];
+
+  it('is the volume-weighted typical price since the open, with its weighted standard deviation', () => {
+    const v = vwap(bars);
+    same(v.vwap[0], 101); same(v.vwap[1], 102.5); same(v.vwap[2], 102.4);
+    same(v.sd[0], 0); same(v.sd[1], Math.sqrt(0.75));
+    // (100×10201 + 300×10609 + 100×10404) / 500 − 102.4² = 10486.4 − 10485.76 = 0.64
+    same(v.sd[2], 0.8);
+  });
+
+  it('starts again each session, waits for the first candle with volume, and lets one without add nothing', () => {
+    const next = Date.parse('2026-12-08T09:15:00+05:30') / 1000;
+    const v = vwap([...bars, { t: next, open: 1, high: 1, low: 1, close: 1, volume: null }, { t: next + 60, open: 200, high: 201, low: 199, close: 200, volume: 50 }, { t: next + 120, open: 200, high: 300, low: 300, close: 300 }]);
+    expect(v.vwap[3]).toBeNaN();
+    same(v.vwap[4], 200); same(v.vwap[5], 200);
+  });
+
+  it('streams the same', () => {
+    const two = [...twoDays.map((b, i) => ({ ...b, volume: 1_000 + (i % 7) * 250 }))];
+    const whole = vwap(two);
+    const wobbleV = (b: Ohlcv, k: number): Ohlcv => ({ ...wobbleB(b, k), volume: (b.volume ?? 0) * (1 + 0.1 * k) });
+    live(vwapStream(), two, wobbleV).forEach((x, i) => { same(x.vwap, whole.vwap[i]); same(x.sd, whole.sd[i]); });
   });
 });

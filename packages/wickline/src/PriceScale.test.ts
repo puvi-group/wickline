@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { niceStep, padded, PriceScale } from './PriceScale.ts';
+import { niceStep, padded, PriceScale, withHeadroom } from './PriceScale.ts';
 
 describe('niceStep', () => {
   it('rounds to 1, 2 or 5 times a power of ten', () => {
@@ -45,5 +45,19 @@ describe('PriceScale', () => {
     s.manual = null;
     s.setRange({ min: 0, max: 1 });
     expect([s.min, s.max]).toEqual([0, 1]);
+  });
+});
+
+describe('withHeadroom', () => {
+  it("keeps the given pixels clear above the old top, so a legend there covers no line", () => {
+    const r = withHeadroom({ min: 0, max: 100 }, 25, 125);
+    expect(r).toEqual({ min: 0, max: 125 });
+    const s = new PriceScale(); s.top = 0; s.height = 125; s.setRange(r);
+    expect(s.y(100)).toBeCloseTo(25, 6);
+  });
+
+  it('gives at most half the pane, and nothing for no room', () => {
+    expect(withHeadroom({ min: 0, max: 100 }, 80, 100)).toEqual({ min: 0, max: 200 });
+    expect(withHeadroom({ min: 0, max: 100 }, 0, 100)).toEqual({ min: 0, max: 100 });
   });
 });
