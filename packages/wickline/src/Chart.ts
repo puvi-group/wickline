@@ -534,6 +534,9 @@ export class Chart {
       } else if (d.kind === 'text') {
         c.font = `600 12px ${T.font}`; c.textAlign = 'left';
         const b = noteBox(P[0], c.measureText(d.text ?? '').width, W);
+        // Its box in the background colour first, so a level's name under it never mixes with its words.
+        const ink = c.fillStyle;
+        c.fillStyle = T.background; c.globalAlpha = 0.85; c.fillRect(b.x - 2, b.y, b.w + 4, b.h); c.globalAlpha = 1; c.fillStyle = ink;
         c.fillText(d.text ?? '', b.x, P[0].y);
         c.beginPath(); c.arc(P[0].x, P[0].y, 2, 0, Math.PI * 2); c.fill();
       }
