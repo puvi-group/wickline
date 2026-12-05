@@ -14,8 +14,22 @@ Free forever, under the MIT licence. If it helps you, a donation keeps it going:
 
 ## Install
 
+Both packages are on GitHub Packages. Its npm registry asks for a token even for a public package, so once:
+
+1. Make a GitHub personal access token (classic) with the `read:packages` scope.
+2. Point the `@puvi-group` scope at GitHub, in your project's or your home `.npmrc`:
+
+   ```ini
+   @puvi-group:registry=https://npm.pkg.github.com
+   //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+   ```
+
+   with the token in the `GITHUB_TOKEN` environment variable, so it stays out of the file.
+
+Then:
+
 ```sh
-npm install wickline wickline-indicators
+npm install @puvi-group/wickline @puvi-group/wickline-indicators
 ```
 
 ## A chart in a page
@@ -25,8 +39,8 @@ npm install wickline wickline-indicators
 ```
 
 ```js
-import { Chart } from 'wickline';
-import { ema, rsi } from 'wickline-indicators';
+import { Chart } from '@puvi-group/wickline';
+import { ema, rsi } from '@puvi-group/wickline-indicators';
 
 // A made-up session of one-minute candles from 09:15 India time (03:45 UTC).
 const start = Date.UTC(2026, 11, 4, 3, 45) / 1000;
@@ -69,7 +83,7 @@ Candle times are seconds since 1970 (UTC). `timeZone` only changes the labels on
 ## Live candles
 
 ```js
-import { emaStream } from 'wickline-indicators';
+import { emaStream } from '@puvi-group/wickline-indicators';
 
 const fast = emaStream(21);
 const line = bars.map((b) => fast.push(b.close)); // the same numbers as ema(closes, 21)

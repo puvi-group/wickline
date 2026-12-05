@@ -1,5 +1,5 @@
-import { Chart } from 'wickline';
-import { ema, rsi } from 'wickline-indicators';
+import { Chart } from '@puvi-group/wickline';
+import { ema, rsi } from '@puvi-group/wickline-indicators';
 
 // A made-up session of one-minute candles from 09:15 India time (03:45 UTC).
 const start = Date.UTC(2026, 11, 4, 3, 45) / 1000;

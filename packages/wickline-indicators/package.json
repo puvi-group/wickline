@@ -1,5 +1,5 @@
 {
-  "name": "wickline-indicators",
+  "name": "@puvi-group/wickline-indicators",
   "version": "0.1.0",
   "description": "Chart indicators (SMA, EMA, Bollinger Bands, MACD, ATR, RSI, Supertrend, session levels), each a whole-history function and a streaming calculator. No dependencies.",
   "keywords": [

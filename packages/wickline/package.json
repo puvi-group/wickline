@@ -1,5 +1,5 @@
 {
-  "name": "wickline",
+  "name": "@puvi-group/wickline",
   "version": "0.1.0",
   "description": "A candle chart for the browser on Canvas 2D: panes, levels, markers and callouts, crisp at any pixel ratio. No dependencies.",
   "keywords": [
