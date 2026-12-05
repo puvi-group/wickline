@@ -2,7 +2,7 @@
 
 A candle chart for the browser, written from scratch on Canvas 2D, and the indicators to go with it.
 
-- **`wickline`**: candles and lines in stacked panes, price levels, shaded bands, markers, callouts,
+- **`wickline`**: candles, lines, shaded bands and histograms in stacked panes, price levels, shaded bands, markers, callouts,
   zones, links and an event strip; pan, zoom, pinch, scale drags and a crosshair (mouse, touch and
   arrow keys); crisp at any pixel ratio. No dependencies.
 - **`wickline-indicators`**: SMA, EMA, Bollinger Bands, MACD, ATR, RSI, Supertrend, the previous
@@ -105,13 +105,14 @@ would. Each step costs a small, fixed amount, however long the history.
 | `destroy()` | Removes the canvases and stops listening |
 
 Callbacks in the options: `onCrosshair(index)`, `onHover(hit)`, `onSelect(hit)` (a click or tap on
-anything with an `id`) and `onRange(from, to)`.
+anything with an `id`), `onRange(from, to)`, and `onLayout(panes)`: each pane's `{ id, top, height, width }`
+in CSS pixels whenever they change, to lay a legend or anything else over a pane.
 
 A pane is `{ id, series, weight?, range?, format?, levels?, band?, markers?, callouts?, zones?, links? }`:
 
 | Part | Shape |
 | --- | --- |
-| `series` | `{ type: 'candles', lastTag?, lastLine? }` or `{ type: 'line', values, color, width?, dash?, colors?, lastTag? }`, where `values` has one number per candle (`NaN` for none) |
+| `series` | Drawn in order. `{ type: 'candles', lastTag?, lastLine? }`; `{ type: 'line', values, color, width?, dash?, colors?, lastTag? }`; `{ type: 'fill', upper, lower, color }`, the space between two lines shaded (Bollinger Bands); `{ type: 'hist', values, color, colors? }`, bars from zero (a MACD histogram). `values`, `upper` and `lower` have one number per candle (`NaN` for none) |
 | `weight` | Its share of the height; the first pane 3, the others 1, until the reader drags a divider |
 | `range` | Prices always kept in view, such as `[0, 100]` for RSI |
 | `levels` | Prices across the pane, named and tagged on the scale: `{ price, color, label?, dashed?, keep?, id? }`. One that does not `keep` shows as an arrow on the scale's edge while out of view |

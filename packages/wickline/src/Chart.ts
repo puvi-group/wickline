@@ -27,7 +27,11 @@ export type Theme = {
 export type CandleSeries = { type: 'candles'; lastTag?: boolean; lastLine?: boolean };
 /** One value per candle (NaN where there is none). `colors`, if given, colours each point, and the line breaks where the colour changes. */
 export type LineSeries = { type: 'line'; values: ArrayLike<number>; color: string; width?: number; dash?: number[]; colors?: ArrayLike<string>; lastTag?: boolean };
-export type Series = CandleSeries | LineSeries;
+/** A shaded band between two lines (Bollinger Bands, a 30 to 70 zone), broken where either is NaN. */
+export type FillSeries = { type: 'fill'; upper: ArrayLike<number>; lower: ArrayLike<number>; color: string };
+/** Bars from zero, one per candle (a MACD histogram); `colors`, if given, colours each bar. */
+export type HistSeries = { type: 'hist'; values: ArrayLike<number>; color: string; colors?: ArrayLike<string> };
+export type Series = CandleSeries | LineSeries | FillSeries | HistSeries;
 
 /**
  * A price across the pane, named on the plot and tagged on the price scale. `keep` (default true)
@@ -64,6 +68,9 @@ export type HoverKind = 'level' | 'marker' | 'callout' | 'event';
 /** What the pointer is over: a callout or event first, then a marker on the candle under it, else a level within 6 pixels. */
 export type Hover = { kind: HoverKind; id: string; x: number; y: number };
 
+/** Where a pane sits in the chart's element, in CSS pixels; `width` is the plot's, without the price scale. */
+export type PaneRect = { id: string; top: number; height: number; width: number };
+
 export type ChartOptions = {
   theme: Theme;
   /** An IANA time zone for the time labels, such as Asia/Kolkata. Candle times stay UTC. */
@@ -80,6 +87,8 @@ export type ChartOptions = {
   onSelect?: (hit: Hover | null) => void;
   /** While asking (`setAsking`), a drag across candles: the first and last candle's times in seconds, in order. */
   onRange?: (from: number, to: number) => void;
+  /** Where each pane is, told when that changes: for a legend or anything else laid over a pane. */
+  onLayout?: (panes: PaneRect[]) => void;
 };
 
 const AXIS_W = 78, TIME_H = 22, STRIP_H = 14, DIVIDER_HIT = 5, MIN_PANE = 48, LONG_PRESS_MS = 420, LEVEL_HIT = 6, EDGE_TAG = 9;
@@ -116,6 +125,8 @@ export class Chart {
   private readonly onHover?: (hover: Hover | null) => void;
   private readonly onSelect?: (hit: Hover | null) => void;
   private readonly onRange?: (from: number, to: number) => void;
+  private readonly onLayout?: (panes: PaneRect[]) => void;
+  private laidKey = '';
   private asking = false;
   private range: { from: number; to: number } | null = null;
   private events: StripEvent[] = [];
@@ -147,6 +158,7 @@ export class Chart {
     this.onHover = options.onHover;
     this.onSelect = options.onSelect;
     this.onRange = options.onRange;
+    this.onLayout = options.onLayout;
     const timeZone = options.timeZone ?? 'UTC';
     this.fmtTime = new Intl.DateTimeFormat(this.locale, { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     this.fmtFull = new Intl.DateTimeFormat(this.locale, { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -262,8 +274,12 @@ export class Chart {
       scale.top = top; scale.height = h; top += h;
       let min = Infinity, max = -Infinity;
       for (const s of pane.series) {
-        if (s.type === 'candles') { const r = this.bars.range(i0, i1); if (r) { min = Math.min(min, r.min); max = Math.max(max, r.max); } }
-        else for (let i = i0; i <= i1; i++) { const v = s.values[i]; if (Number.isFinite(v)) { if (v < min) min = v; if (v > max) max = v; } }
+        if (s.type === 'candles') { const r = this.bars.range(i0, i1); if (r) { min = Math.min(min, r.min); max = Math.max(max, r.max); } continue; }
+        const take = (v: number) => { if (Number.isFinite(v)) { if (v < min) min = v; if (v > max) max = v; } };
+        for (let i = i0; i <= i1; i++) {
+          if (s.type === 'fill') { take(s.upper[i]); take(s.lower[i]); } else take(s.values[i]);
+        }
+        if (s.type === 'hist') take(0);
       }
       if (pane.range) { min = Math.min(min, pane.range[0]); max = Math.max(max, pane.range[1]); }
       for (const l of pane.levels ?? []) if (l.keep !== false) { min = Math.min(min, l.price); max = Math.max(max, l.price); }
@@ -271,6 +287,9 @@ export class Chart {
       const fmt = pane.format ?? ((v: number) => v.toLocaleString(this.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
       return { id: pane.id, pane, scale, fmt };
     });
+    const rects = this.laid.map((L) => ({ id: L.id, top: L.scale.top, height: L.scale.height, width: this.time.width }));
+    const key = JSON.stringify(rects);
+    if (key !== this.laidKey) { this.laidKey = key; this.onLayout?.(rects); }
   }
 
   // ---- painting
@@ -308,6 +327,8 @@ export class Chart {
       for (const z of L.pane.zones ?? []) this.paintZone(c, s, z);
       for (const series of L.pane.series) {
         if (series.type === 'candles') this.paintCandles(c, s, i0, i1);
+        else if (series.type === 'fill') this.paintFill(c, s, series, i0, i1);
+        else if (series.type === 'hist') this.paintHist(c, s, series, i0, i1);
         else this.paintLine(c, s, series, i0, i1);
       }
       this.paintLastLine(c, L);
@@ -417,6 +438,35 @@ export class Chart {
     c.setLineDash([]);
   }
 
+  private paintFill(c: CanvasRenderingContext2D, s: PriceScale, f: FillSeries, i0: number, i1: number) {
+    c.fillStyle = f.color;
+    let run: number[] = [];
+    const flush = () => {
+      if (run.length > 1) {
+        c.beginPath();
+        run.forEach((i, k) => (k ? c.lineTo(this.time.x(i), s.y(f.upper[i])) : c.moveTo(this.time.x(i), s.y(f.upper[i]))));
+        for (let k = run.length - 1; k >= 0; k--) c.lineTo(this.time.x(run[k]), s.y(f.lower[run[k]]));
+        c.closePath(); c.fill();
+      }
+      run = [];
+    };
+    for (let i = Math.max(0, i0 - 1); i <= Math.min(this.bars.length - 1, i1 + 1); i++) {
+      if (Number.isFinite(f.upper[i]) && Number.isFinite(f.lower[i])) run.push(i); else flush();
+    }
+    flush();
+  }
+
+  private paintHist(c: CanvasRenderingContext2D, s: PriceScale, hs: HistSeries, i0: number, i1: number) {
+    const d = this.dpr, w = Math.max(1 / d, Math.floor(this.time.spacing * 0.6 * d) / d), y0 = s.y(0);
+    for (let i = Math.max(0, i0 - 1); i <= Math.min(this.bars.length - 1, i1 + 1); i++) {
+      const v = hs.values[i];
+      if (!Number.isFinite(v)) continue;
+      const y = s.y(v);
+      c.fillStyle = hs.colors ? hs.colors[i] : hs.color;
+      c.fillRect(snap(this.time.x(i) - w / 2, d), snap(Math.min(y, y0), d), w, Math.max(1 / d, snap(Math.abs(y - y0), d)));
+    }
+  }
+
   private paintBand(c: CanvasRenderingContext2D, s: PriceScale, b: Band) {
     const bottom = s.top + s.height;
     const top = b.high === null ? s.top : clamp(s.y(b.high), s.top, bottom), low = b.low === null ? bottom : clamp(s.y(b.low), s.top, bottom);
@@ -482,11 +532,12 @@ export class Chart {
   }
 
   /** Each series' last value and its colour, for the tags on the price scale. */
-  private lastValues(L: Laid): { series: Series; price: number; color: string }[] {
-    const n = this.bars.length, T = this.theme, out: { series: Series; price: number; color: string }[] = [];
+  private lastValues(L: Laid): { series: CandleSeries | LineSeries; price: number; color: string }[] {
+    const n = this.bars.length, T = this.theme, out: { series: CandleSeries | LineSeries; price: number; color: string }[] = [];
     if (!n) return out;
     for (const series of L.pane.series) {
       if (series.type === 'candles') { const price = this.bars.close[n - 1]; out.push({ series, price, color: price >= this.bars.open[n - 1] ? T.up : T.down }); continue; }
+      if (series.type !== 'line') continue;
       let i = n - 1;
       while (i >= 0 && !Number.isFinite(series.values[i])) i--;
       if (i >= 0) out.push({ series, price: series.values[i], color: series.colors ? series.colors[i] : series.color });
